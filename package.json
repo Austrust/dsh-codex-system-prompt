@@ -1,0 +1,41 @@
+{
+  "name": "dsh-codex-system-prompt",
+  "version": "0.3.1",
+  "private": true,
+  "description": "Per-model Codex prompts for DeepSeek Harness with optional New API Responses compaction and tool review routing.",
+  "type": "module",
+  "main": "./runtime.js",
+  "exports": {
+    ".": "./runtime.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "runtime.js",
+    "compaction.js",
+    "index.js",
+    "catalog.js",
+    "cordis.patch.yml",
+    "locale",
+    "icon.svg",
+    "README.md",
+    "scripts/extract.mjs"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Austrust/dsh-codex-system-prompt.git"
+  },
+  "author": "Austrust",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "templates": "node scripts/extract.mjs"
+  }
+}

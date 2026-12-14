@@ -1,0 +1,16 @@
+- insert:
+    - id: codex-system-prompt
+      name: dsh-codex-system-prompt
+      config:
+        providers: [openai-codex, newapi-codex]
+        mode: hybrid
+        templateSource: auto
+        writeStatus: true
+        # Use official only if your gateway supports codex-auto-review.
+        reviewModel: session
+        cloudCompaction:
+          # Leave empty to read DSH_CODEX_RESPONSES_URL. No URL disables the bridge.
+          endpoint: ''
+          enabled: true
+          models: [gpt-6.3-astra, gpt-6.2-sol]
+          threshold: 100000
