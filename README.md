@@ -2,16 +2,16 @@
 
 在 DeepSeek Harness（DSH）里通过 New API 使用 GPT，长对话可以复用上游返回的加密压缩结果。插件还可以按模型加载你自行导入的指令，保留 DSH 的工具、协作与运行环境说明。**两项功能可以分开用。**
 
-[中文实战文章 · 从 232 个输入项到 31 个](docs/long-context.md) · [下载 v0.4.3 和 PDF](https://github.com/Austrust/dsh-codex-system-prompt/releases/tag/v0.4.3) · [配置示例](cordis.patch.yml)
+[下载 v0.4.4](https://github.com/Austrust/dsh-codex-system-prompt/releases/tag/v0.4.4) · [中文实战文章](docs/long-context.md) · [长对话指南 PDF（v0.4.3）](https://github.com/Austrust/dsh-codex-system-prompt/releases/download/v0.4.3/DSH-New-API-GPT-v0.4.3.pdf) · [配置示例](cordis.patch.yml)
 
 This community plugin adapts locally imported Codex instructions to DeepSeek Harness. It can also reuse encrypted Responses compaction checkpoints and route DSH tool reviews through a compatible New API gateway. Bring your own provider and templates. No account, credential, model snapshot or gateway is bundled.
 
 ## 安装
 
-v0.4.3 面向 **DSH 0.3.0-rc.2**，验证环境为 Node.js 24.22.3。请先核对版本，并确认 DSH 可以通过自己的提供商正常对话。插件无运行时 npm 依赖。已有同名开发版或 `codex-system-prompt` 插件时只启用一份。
+v0.4.4 面向 **DSH 0.3.0-rc.2**，验证环境为 Node.js 24.22.3。请先核对版本，并确认 DSH 可以通过自己的提供商正常对话。插件无运行时 npm 依赖。已有同名开发版或 `codex-system-prompt` 插件时只启用一份。
 
 ```sh
-git clone --branch v0.4.3 --depth 1 https://github.com/Austrust/dsh-codex-system-prompt.git
+git clone --branch v0.4.4 --depth 1 https://github.com/Austrust/dsh-codex-system-prompt.git
 cd dsh-codex-system-prompt
 npm test
 ```
@@ -24,7 +24,9 @@ npm test
 
 ### 1. 导入本地模板
 
-如果本机已经通过 Codex 订阅插件获取了模型目录，在仓库目录运行以下命令。请确保命令行和 DSH 使用相同的 `DSH_HOME`，默认是 `~/.dsh`。
+升级插件或 Codex CLI 后，已启用的提示词快照会保留。要更新提示词，在仓库目录选择下面一种来源，确保命令行和 DSH 使用相同的 `DSH_HOME`，默认是 `~/.dsh`。如果两种来源都可用，优先选最近刷新的订阅目录。CLI 内置目录和在线目录的模型及模板可能不同，同名模型会以本次导入为准。
+
+**使用 DSH 订阅目录**。本机的 Codex 订阅插件已获取模型目录时，先检查和预览。
 
 ```sh
 node scripts/extract.mjs
@@ -38,6 +40,16 @@ node scripts/extract.mjs --publish 'REPLACE_WITH_REVISION'
 ```
 
 `--publish` 只写本机文件。也可以在上述各条命令中加 `--source /path/to/catalog.json`，输入需包含 `models` 或 `rawCatalog.models`，每项提供 `slug` 和 `model_messages.instructions_template`。仅导入你有权使用且信任的指令。校验值能发现意外变更，不能证明模板来源可信。
+
+**使用 Codex CLI 内置目录**。从 v0.4.4 起，可通过管道直接读取 CLI 的 JSON，无需把目录导出到仓库。以下命令在 Codex CLI 0.180.0 验证过。先运行前两行，确认预览并将第一行输出的完整 `revision` 填入第三行后再执行。
+
+```sh
+codex debug models --bundled | node scripts/extract.mjs --source=-
+codex debug models --bundled | node scripts/extract.mjs --source=- --preview gpt-6.3-astra
+codex debug models --bundled | node scripts/extract.mjs --source=- --publish 'REPLACE_WITH_REVISION'
+```
+
+`changed` 比较的是模板原文。DSH 会过滤 Codex 专用的插件管理说明，因此原文更新后，实际提示词可能不变。若适配后仍引用 `plugin_management`，导入脚本会停止并提示核查对应模型，已启用的快照保持不变。
 
 - 快照保存在 `$DSH_HOME/state/dsh-codex-system-prompt/models.json`。更新时保留目录中暂时缺失的旧模型。运行 `node scripts/extract.mjs --active` 查询当前和上一版哈希，用 `node scripts/extract.mjs --rollback 'REPLACE_WITH_PREVIOUS'` 恢复上一版。
 - 已启用的快照会在后续装配时重新加载。状态摘要位于 `$DSH_HOME/cache/dsh-codex-system-prompt/status.json`。未知模型使用 DSH 原有提示词。

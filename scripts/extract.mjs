@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs'
+import { json } from 'node:stream/consumers'
 import { parseArgs } from 'node:util'
-import { atomicWrite, catalogFiles, differences, hash, readCatalog, readSnapshot, revision, snapshot } from '../catalog.js'
+import { atomicWrite, catalogFiles, catalogTemplates, differences, hash, readCatalog, readSnapshot, revision, snapshot } from '../catalog.js'
 import { sanitizeTemplate } from '../index.js'
 
 const { values } = parseArgs({ options: {
@@ -19,12 +20,13 @@ if (values.rollback !== undefined) {
 } else {
   const file = values.source ?? catalogFiles()[0]
   if (!values.active && !file) throw new Error('Provide --source <official catalog JSON>')
-  const candidate = values.active ? readSnapshot().models : readCatalog(file)
+  const candidate = values.active ? readSnapshot().models
+    : file === '-' ? catalogTemplates(await json(process.stdin)) : readCatalog(file)
   const models = { ...active?.models, ...candidate }
   const digest = revision(models)
   for (const [id, raw] of Object.entries(models)) {
     const text = sanitizeTemplate(raw, tools)
-    if (!/^You are Codex\b/.test(text) || text.length < 1000 || /functions\.\w+|\{\{|\b(exec_command|apply_patch|tool_search|codex_apps|skills\.read|skills\.list)\b/.test(text)) {
+    if (!/^You are Codex\b/.test(text) || text.length < 1000 || /functions\.\w+|\{\{|\b(exec_command|apply_patch|tool_search|codex_apps|plugin_management|skills\.read|skills\.list)\b/.test(text)) {
       throw new Error(`Review incompatible template for ${id} before publication`)
     }
   }

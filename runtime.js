@@ -22,7 +22,7 @@ export function sanitizeTemplate(raw, tools = new Set(['skill'])) {
     const heading = /^(#+) (.+)$/.exec(line)
     if (heading && heading[1].length <= skippedDepth) skippedDepth = 0
     if (skippedDepth) continue
-    if (heading && (/^(Other instructions:?|How to use skills|Plugins and Apps|Apps \(Connectors\)|Plugins|Plugin Management and .+)$/i.test(heading[2]) ||
+    if (heading && (/^(Other instructions:?|How to use skills|Plugins and Apps|Apps \(Connectors\)|Plugins|Plugin Management and Suggestions)$/i.test(heading[2]) ||
       (heading[2] === 'Using skills' && !tools.has('skill')))) {
       skippedDepth = heading[1].length
       continue
@@ -36,6 +36,9 @@ export function sanitizeTemplate(raw, tools = new Set(['skill'])) {
     } else if (/^Use `apply_patch`/.test(line)) {
       const edits = ['edit', 'write'].filter(tool => tools.has(tool))
       line = edits.length ? `Use ${edits.join(' and ')} for file changes according to their schemas.` : 'Use available file editing tools for file changes.'
+    } else if (/^- (?:Use |Do not use Python .*)`apply_patch`/.test(line)) {
+      const edits = ['edit', 'write'].filter(tool => tools.has(tool))
+      line = line.replaceAll('`apply_patch`', edits.join(' or ') || 'an available file editing tool')
     } else if (line.includes('`rg --files`')) {
       line = tools.has('grep') && tools.has('glob') ? '- Search contents with grep and paths with glob.' : '- Use available search tools.'
     }

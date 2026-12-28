@@ -57,6 +57,20 @@ test('sanitizeTemplate drops Codex-only sections and placeholders', () => {
   assert.doesNotMatch(text, /\{\{/u)
 })
 
+test('standalone Codex plugin advice leaves neighboring skill sections intact', () => {
+  const raw = '# Using skills\nKeep\n## Plugin Management and Suggestions\n`plugin_management`\n### Details\nSkip\n## Plugin Management and Testing\nKeep too\n# Next\nEnd'
+  assert.equal(sanitizeTemplate(raw), '# Using skills\nKeep\n## Plugin Management and Testing\nKeep too\n# Next\nEnd\n')
+  assert.equal(sanitizeTemplate(raw, new Set()), '# Next\nEnd\n')
+})
+
+test('legacy CLI editing bullets use only declared tools', () => {
+  const raw = '## Editing constraints\n- Use `apply_patch` for this fixture.\n- Do not use Python when `apply_patch` is enough.\n- Keep this bullet.'
+  const restricted = sanitizeTemplate(raw, new Set())
+  assert.doesNotMatch(restricted, /apply_patch|Use edit|Use write/)
+  assert.match(restricted, /- Do not use Python when an available file editing tool is enough\.\n- Keep this bullet\./)
+  assert.match(sanitizeTemplate(raw, new Set(['edit'])), /- Use edit for this fixture/)
+})
+
 test('hybrid keeps DSH tool guidance and drops identity/persona', () => {
   const result = transformAssembly(fakeAssembly(), {
     text: 'CODEX PROMPT',

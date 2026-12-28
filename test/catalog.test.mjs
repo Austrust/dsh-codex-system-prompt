@@ -18,6 +18,24 @@ function stage(label) {
     model_messages:{instructions_template:`You are Codex in ${label}. ` + 'Synthetic fixture. '.repeat(70)}}]}))
   return JSON.parse(run()).revision
 }
+test('piped CLI catalog supports preview and pinned import, rejecting unknown tool references', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-stdin-test-'))
+  t.after(()=>rmSync(dir,{recursive:true,force:true}))
+  const pipe = (extra, ...args) => execFileSync(process.execPath, ['scripts/extract.mjs','--source=-',...args], {
+    cwd:join(import.meta.dirname,'..'), env:{...process.env,DSH_HOME:dir}, encoding:'utf8', stdio:'pipe',
+    input:JSON.stringify({metadata:'测试'.repeat(120000),models:[{slug:'demo',model_messages:{instructions_template:'You are Codex. '.repeat(80)+extra}}]})
+  })
+  const section = '\n## Plugin Management and Suggestions\nUse `plugin_management`.\n## Next\nKeep'
+  const {revision} = JSON.parse(pipe(section))
+  assert.doesNotMatch(pipe(section,'--preview','demo'), /plugin_management/)
+  assert.throws(()=>pipe(section+' changed','--publish',revision), /Review the current revision/)
+  assert.match(pipe(section,'--publish',revision), /Published/)
+  assert.throws(()=>pipe('\nUse `plugin_management`.','--publish',revision), /Review incompatible template/)
+  const saved = readFileSync(join(dir,'state','dsh-codex-system-prompt','models.json'),'utf8')
+  assert.equal(JSON.parse(saved).revision,revision)
+  assert.doesNotMatch(saved, /测试/)
+})
+
 test('offline first run, explicit import, live update, rollback and checksum recovery',async t=>{
   t.after(()=>rmSync(home,{recursive:true,force:true}))
   const handlers = new Map()

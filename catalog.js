@@ -29,9 +29,12 @@ export function catalogFiles(home = dshHome()) {
   }
 }
 
-// Only copy the model identifier and official instructions, never account metadata.
 export function readCatalog(file) {
-  const data = JSON.parse(readFileSync(file, 'utf8'))
+  return catalogTemplates(JSON.parse(readFileSync(file, 'utf8')))
+}
+
+// Only copy the model identifier and official instructions, never account metadata.
+export function catalogTemplates(data) {
   const entries = new Map()
   for (const model of (data.rawCatalog ?? data).models) {
     const text = model.model_messages?.instructions_template
