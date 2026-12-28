@@ -77,7 +77,7 @@ test('replace keeps only the Codex prompt', () => {
     mode: 'replace',
     dropSections: new Set(),
   })
-  assert.deepEqual(result.sections, [{ name: CODEX_SECTION, text: 'CODEX PROMPT', interpolate: false }])
+  assert.deepEqual(result.sections, [{ name: CODEX_SECTION, order: -2000, text: 'CODEX PROMPT', interpolate: false }])
 })
 
 test('providerOf reads the step selection and live agent options', () => {
@@ -108,6 +108,21 @@ test('readCatalogTemplates parses a catalog cache and sanitizes it', () => {
 
 test('file mode requires an explicit path', () => {
   assert.throws(() => loadTemplateSet({ templateSource: 'file', templateFile: '' }), /Missing templateFile/)
+})
+
+test('bridge rejects secrets and ambiguous endpoints before attaching hooks', () => {
+  for(const endpoint of ['https://user@example.invalid/responses','https://example.invalid/responses?token=x','https://example.invalid/v1']) {
+    assert.throws(() => apply({}, {cloudCompaction:{endpoint},writeStatus:false}), /exact Responses endpoint/)
+  }
+})
+
+test('step declarations override the broader tool registry', async () => {
+  let assemble
+  apply({on:(name,fn)=>{if(name==='system-prompt/assemble')assemble=fn},tools:{getAll:()=>[{name:'skill'}]}},
+    {templateSource:'file',templateFile:new URL('./fixture.md',import.meta.url),writeStatus:false})
+  const render=async toolStep=>(await assemble({}, {toolStep,modelSelection:{provider:'newapi-codex',model:'gpt-6.2-sol'}},async()=>fakeAssembly())).sections[0].text
+  assert.match(await render(),/Using skills/)
+  assert.doesNotMatch(await render({declarations:[]}),/Using skills/)
 })
 
 test('apply rewrites only the configured provider and restores DSH prompt otherwise', async () => {

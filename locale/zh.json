@@ -1,1 +1,1 @@
-{"meta": {"title": "Codex 系统提示词", "description": "为订阅与 New API 的 Codex 模型匹配官方提示词，并在 New API 的 Responses 请求中保存和复用云端压缩检查点。"}}
+{"meta": {"title": "Codex 系统提示词", "description": "按模型加载自行导入的指令。可选配 New API 云端压缩、长对话摘要恢复和时间线报告精简。"}}

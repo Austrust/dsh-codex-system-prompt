@@ -1,11 +1,12 @@
-import { installCompaction } from './compaction.js'
+import { installCompaction, thresholdFor } from './compaction.js'
 import { mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { atomicWrite, catalogFiles, differences, dshHome, hash, readCatalog, readSnapshot, signature, snapshot } from './catalog.js'
 
 export { dshHome }
 export const name = 'codex-system-prompt'
-export const inject = ['systemPrompt', 'tools']
+export const inject = ['systemPrompt', 'tools', 'llm']
+const version = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version
 export const DEFAULTS = {
   providers: ['openai-codex', 'newapi-codex'], mode: 'hybrid', templateSource: 'auto', templateFile: '',
   model: 'gpt-6.2-sol', dropSections: [], writeStatus: true,
@@ -21,7 +22,7 @@ export function sanitizeTemplate(raw, tools = new Set(['skill'])) {
     const heading = /^(#+) (.+)$/.exec(line)
     if (heading && heading[1].length <= skippedDepth) skippedDepth = 0
     if (skippedDepth) continue
-    if (heading && (/^(Other instructions:?|How to use skills|Plugins and Apps|Apps \(Connectors\)|Plugins)$/i.test(heading[2]) ||
+    if (heading && (/^(Other instructions:?|How to use skills|Plugins and Apps|Apps \(Connectors\)|Plugins|Plugin Management and .+)$/i.test(heading[2]) ||
       (heading[2] === 'Using skills' && !tools.has('skill')))) {
       skippedDepth = heading[1].length
       continue
@@ -74,7 +75,7 @@ export function providerOf(context) {
 }
 
 export function transformAssembly(assembly, { text, mode, dropSections }) {
-  const section = { name: CODEX_SECTION, text, interpolate: false }
+  const section = { name: CODEX_SECTION, order: -2000, text, interpolate: false }
   if (mode === 'replace') return { ...assembly, sections: [section] }
   const kept = assembly.sections.filter(item => item.name !== CODEX_SECTION && !dropSections.has(item.name) &&
     (typeof item.text !== 'string' || (item.text.trim() && item.text.trim() !== text.trim())))
@@ -85,22 +86,31 @@ export function transformAssembly(assembly, { text, mode, dropSections }) {
 
 function visibleTools(ctx, context) {
   try {
-    return new Set(ctx.tools?.schemas(context.scope, context.toolSet).map(tool => tool.name) ?? [])
+    const declared = context.toolStep?.declarations
+    const tools = Array.isArray(declared) ? declared : ctx.tools?.getAll?.(context.scope)
+    return new Set(tools?.map(tool => tool.name) ?? [])
   } catch { return new Set() }
 }
 
 export function apply(ctx, config) {
   const settings = { ...DEFAULTS, ...config }
+  const dir = join(dshHome(), 'cache', 'dsh-codex-system-prompt')
+  const cloud = settings.cloudCompaction
+  const thresholds = Object.fromEntries(Object.keys(cloud?.contextWindows ?? {}).map(id => [id, thresholdFor(cloud,id,0)]))
   const endpoint = settings.cloudCompaction?.endpoint || process.env.DSH_CODEX_RESPONSES_URL?.trim()
   if (endpoint) {
     const url = new URL(endpoint)
     if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash || !url.pathname.endsWith('/responses')) {
       throw new Error('Expected an exact Responses endpoint without credentials, query or fragment')
     }
-    installCompaction(ctx, {...settings.cloudCompaction, endpoint:url.href, reviewModel:settings.reviewModel})
+    const totals = {requests:0, saved:0, reused:0, fallback:0}
+    installCompaction(ctx, {...cloud, endpoint:url.href, reviewModel:settings.reviewModel}, settings.writeStatus ? last => {
+      totals.requests++
+      for (const field of ['saved','reused','fallback']) if (last[field]) totals[field]++
+      atomicWrite(join(dir,'gateway.json'), {version, updatedAt:new Date().toISOString(), totals, last})
+    } : undefined)
   }
   const dropSections = new Set([...HYBRID_DROP_DEFAULT, ...settings.dropSections])
-  const dir = join(dshHome(), 'cache', 'dsh-codex-system-prompt')
   const published = ['auto', 'snapshot'].includes(settings.templateSource)
   let templates, stamp, cacheStamp, pending, lastStatus
   let nextCheck = 0
@@ -136,7 +146,7 @@ export function apply(ctx, config) {
     if (!settings.writeStatus) return
     try {
       const status = { source: templates?.source, revision: templates?.revision, mode: settings.mode,
-        providers: settings.providers, newApi: { version: '0.3.1', reviewModel: endpoint && settings.reviewModel === 'official' ? 'codex-auto-review' : 'session', cloud: !!endpoint && !!settings.cloudCompaction?.enabled, threshold: settings.cloudCompaction?.threshold, noneEffort: endpoint ? 'low' : undefined }, models: Object.keys(templates?.raw ?? {}), pending, ...details }
+        providers: settings.providers, newApi: { version, reviewModel: endpoint && settings.reviewModel === 'official' ? 'codex-auto-review' : 'session', cloud: !!endpoint && !!cloud?.enabled, threshold: cloud?.threshold, thresholds }, models: Object.keys(templates?.raw ?? {}), pending, ...details }
       const key = JSON.stringify(status)
       if (key === lastStatus) return
       mkdirSync(dir, { recursive: true, mode: 0o700 })

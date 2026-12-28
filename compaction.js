@@ -1,8 +1,10 @@
+import { guardedFetch } from './overload.js'
+import { checkpoint, timelineReport } from './auxiliary.js'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { createHash } from 'node:crypto'
 
 const key = 'newapiCodexCompactionV1'
-
+const codexModels = ['gpt-6.3-astra', 'gpt-6.2-sol']
 const maxSize = 2 * 1024 * 1024
 const digest = data => createHash('sha256').update(JSON.stringify(data)).digest('hex')
 const history = messages => digest(messages.map(({role, content}) => [role, content]))
@@ -10,12 +12,39 @@ const instruction = item => ['developer', 'system'].includes(item.role)
 const assistant = item => item.role === 'assistant' || ['reasoning', 'function_call', 'custom_tool_call'].includes(item.type)
 
 export function thresholdFor(config, model, reserve) {
-  const window = config.contextWindows?.[model]
-  const cap = config.threshold ?? 100000
-  if (!Number.isSafeInteger(cap) || cap < 1000) return null
-  if (!Number.isSafeInteger(window)) return cap
-  const limit = Math.floor(Math.min(cap, window * .8, window - (reserve ?? 0) - 65536))
+  const raw = config.contextWindows?.[model]
+  const cap = config.threshold
+  if (cap != null && (!Number.isSafeInteger(cap) || cap < 1000)) return null
+  if (raw == null) return cap ?? 100000
+  // Legacy contextWindows without a percentage are already effective windows.
+  const percent = config.effectivePercent ?? 100
+  if (!Number.isSafeInteger(raw) || raw <= 0 || !Number.isInteger(percent) || percent < 1 || percent > 100 ||
+      !Number.isSafeInteger(reserve ?? 0) || reserve < 0) return null
+  const window = Math.floor(raw * percent / 100)
+  const limit = Math.floor(Math.min(cap ?? Infinity, window * .8, window - (reserve ?? 0) - 65536))
   return limit >= 1000 ? limit : null
+}
+
+// Only normal turns on the two verified gateway models use Codex defaults.
+// Keep explicit choices, the session cache key and any structured output schema.
+function conversationDefaults(body, options) {
+  const next = {...body}
+  delete next.temperature
+  const reasoning = {...body.reasoning}
+  if (options.reasoningEffort !== 'off' || reasoning.effort) {
+    if (!reasoning.effort || reasoning.effort === 'none') {
+      reasoning.effort = body.model === 'gpt-6.3-astra' && !options.reasoningEffort ? 'medium' : 'low'
+    }
+    reasoning.summary ??= 'auto'
+    next.reasoning = reasoning
+  }
+  next.include = [...new Set([...(body.include ?? []), 'reasoning.encrypted_content'])]
+  next.text = {verbosity:'low', ...body.text}
+  if (body.tools?.length) {
+    next.tool_choice ??= 'auto'
+    if (next.tool_choice === 'auto') next.parallel_tool_calls ??= true
+  }
+  return next
 }
 
 // Keep DSH history intact. Only shorten the serialized request when BOTH the
@@ -23,17 +52,20 @@ export function thresholdFor(config, model, reserve) {
 function project(state, body, scope) {
   const { messages } = state.options
   const input = body.input
+  // Tool pruning can invalidate recent prefixes on both ordinary and summary turns.
+  let remaining = 4
   for (let i = messages.length - 1; i >= 0; --i) {
     const message = messages[i]
     const cp = message.source?.replayState?.response?.[key]
     if (!cp || message.role !== 'assistant') continue
+    if (remaining-- === 0) break
     const age = Date.now() - cp.time
     if (cp.scope !== scope || !(age >= 0 && age <= 7 * 86400000) ||
-        !Number.isSafeInteger(cp.count) || cp.count < 1 || cp.count >= input.length ||
-        cp.prefix !== history(messages.slice(0, i)) || cp.content !== digest(message.content) ||
-        cp.wire !== digest(input.slice(0, cp.count)) || !Array.isArray(cp.items) ||
+        !Number.isSafeInteger(cp.count) || cp.count < 1 || !Array.isArray(cp.items) ||
         cp.items[0]?.type !== 'compaction' || !cp.items[0].encrypted_content ||
         Buffer.byteLength(JSON.stringify(cp.items)) > maxSize || cp.digest !== digest(cp.items)) break
+    if (cp.count >= input.length || cp.prefix !== history(messages.slice(0, i)) ||
+        cp.content !== digest(message.content) || cp.wire !== digest(input.slice(0, cp.count))) continue
     let end = cp.count
     while (end < input.length && assistant(input[end])) end++
     if (end === cp.count || end === input.length) break
@@ -95,7 +127,8 @@ function observe(response, state) {
   return new Response(stream, {status:response.status, statusText:response.statusText, headers:response.headers})
 }
 
-async function dispatch(base, state, input, init) {
+async function dispatch(fetcher, state, input, init) {
+  let base = fetcher
   const url = typeof input === 'string' ? input : input?.url ?? input?.href
   if (!state || url !== state.config.endpoint || init?.method?.toUpperCase() !== 'POST' || typeof init.body !== 'string') return base(input, init)
   let body, original, edited
@@ -104,6 +137,7 @@ async function dispatch(base, state, input, init) {
     const headers = new Headers(init.headers)
     const auth = headers.get('authorization')
     if (!auth || body.model !== state.options.model) return base(input, init)
+    if (body.stream === true) base = (url, opts) => guardedFetch(fetcher, url, opts, state.options.signal)
     // DSH labels its own safety checks. Never infer a review from user text.
     if (state.options.purpose === 'auto-review' && state.config.reviewModel === 'official') {
       const {temperature, service_tier, text, context_management, ...review} = body
@@ -112,25 +146,39 @@ async function dispatch(base, state, input, init) {
       headers.delete('content-length')
       return base(input, {...init, headers, body:JSON.stringify(review)})
     }
-    // pi-ai encodes an omitted effort as none, including auxiliary review calls.
-    // Change only that wire value. Never mutate DSH's frozen request or review decision.
-    if (body.reasoning?.effort === 'none') {
-      body.reasoning.effort = 'low'
+    const main = !state.options.purpose && body.stream === true && Array.isArray(body.input)
+    if (main && codexModels.includes(body.model)) body = conversationDefaults(body, state.options)
+    if (main || body.reasoning?.effort === 'none') {
+      if (body.reasoning?.effort === 'none') body.reasoning.effort = 'low'
       headers.delete('content-length')
       init = {...init, headers, body:JSON.stringify(body)}
     }
-    if (!state.config.enabled || !state.options.sessionId || state.options.purpose || body.stream !== true || !Array.isArray(body.input) ||
+    const summary = state.options.purpose === 'compaction'
+    if (!state.config.enabled || !state.options.sessionId || (state.options.purpose && !summary) || body.stream !== true || !Array.isArray(body.input) ||
         body.previous_response_id || body.input.some(x => x.type === 'compaction') || body.context_management !== undefined) return base(input, init)
-    const limit = thresholdFor(state.config, body.model, body.max_output_tokens ?? state.options.maxTokens)
+    // pi-ai synthesizes a wire ceiling (often 128k) even when DSH reserves
+    // no output. Codex uses the routed reservation before that conversion.
+    const reserve = state.options.maxTokens ?? 0
+    const limit = thresholdFor(state.config, body.model, reserve)
     if (!limit) return base(input, init)
     const scope = digest([url, auth, state.options.sessionId, body.model, body.instructions, body.tools])
-    state.items = null
-    state.meta = {scope, count:body.input.length, wire:digest(body.input)}
     const projected = project(state, body, scope)
+    if (summary && projected === body.input) return base(input, init)
     headers.delete('content-length')
     original = {...init, headers}
-    edited = {...original, body: JSON.stringify({...body, input:projected, context_management:[{type:'compaction',compact_threshold:limit}]})}
+    if (summary) {
+      // Preserve the requested range and its final instruction. DSH must receive
+      // plain summary text, never another provider-generated checkpoint.
+      edited = {...original, body:JSON.stringify({...body, input:projected})}
+    } else {
+      state.items = null
+      state.meta = {scope, count:body.input.length, wire:digest(body.input)}
+      edited = {...original, body: JSON.stringify({...body, input:projected, context_management:[{type:'compaction',compact_threshold:limit}]})}
+    }
     state.reused = projected !== body.input
+    if (main) state.request = {model:body.model, threshold:limit, reserve, outputCap:body.max_output_tokens,
+      effort:body.reasoning?.effort, verbosity:body.text?.verbosity, parallel:body.parallel_tool_calls,
+      cacheKey:!!body.prompt_cache_key, original:body.input.length, sent:projected.length, reused:state.reused}
   } catch { return base(input, init) }
   const response = await base(input, edited)
   // A rejected checkpoint or unsupported parameter may be retried once before any output.
@@ -139,14 +187,15 @@ async function dispatch(base, state, input, init) {
     if (/compaction|context_management|encrypted_content|invalid_encrypted/i.test(reason)) {
       await response.body?.cancel().catch(() => {})
       state.meta = null
+      if (state.request) state.request = {...state.request, fallback:true, reused:false, sent:body.input.length}
       return base(input, original)
     }
   }
-  return response.ok && response.body ? observe(response, state) : response
+  return state.meta && response.ok && response.body ? observe(response, state) : response
 }
 
-export function installCompaction(ctx, config) {
-  const models = new Set(config.models ?? ['gpt-6.3-astra', 'gpt-6.2-sol'])
+export function installCompaction(ctx, config, record) {
+  const models = new Set(config.models ?? codexModels)
   const local = new AsyncLocalStorage()
   // pi-ai supplies no per-request fetch hook through DSH. Limit the shim to
   // active target streams and pass concurrent unrelated calls through unchanged.
@@ -164,8 +213,7 @@ export function installCompaction(ctx, config) {
   function release() {
     if (--users === 0 && globalThis.fetch === wrapped) globalThis.fetch = base
   }
-  ctx.on('llm/stream', (options, next) => {
-    if (options.provider !== 'newapi-codex' || !models.has(options.model)) return next()
+  function transport(options,next) {
     return (async function* () {
       const state = {options, config, active:true}
       const blocks = []
@@ -184,6 +232,9 @@ export function installCompaction(ctx, config) {
               items:state.items, digest:digest(state.items)}
             event = {...event, replayState:{...event.replayState, response:{...event.replayState.response, [key]:cp}}}
           }
+          if (event.type === 'finish' && state.request && record) {
+            try { record({...state.request, saved:!!event.replayState?.response?.[key], finish:event.reason?.kind}) } catch { /* advisory only */ }
+          }
           yield event
         }
       } finally {
@@ -192,5 +243,19 @@ export function installCompaction(ctx, config) {
         await iterator?.return?.()
       }
     })()
+  }
+  const nested = new WeakSet()
+  function send(request) {
+    request.signal?.throwIfAborted()
+    nested.add(request)
+    return ctx.llm.stream(request)
+  }
+  ctx.on('llm/stream', (options, next) => {
+    if (options.provider !== 'newapi-codex' || !models.has(options.model)) return next()
+    const original=()=>transport(options,next)
+    if (nested.has(options)) return original()
+    if (options.purpose==='timeline-report') return timelineReport(options,original,send)
+    if (options.purpose==='compaction' && config.enabled && options.sessionId) return checkpoint(options,original,send)
+    return original()
   })
 }

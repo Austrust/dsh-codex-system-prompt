@@ -1,1 +1,1 @@
-{"meta": {"title": "Codex system prompts", "description": "Use per-model Codex prompts on subscription and New API routes and reuse cloud compaction checkpoints on New API Responses."}}
+{"meta": {"title": "Codex system prompts", "description": "Load your own model-specific instructions. Optionally reuse New API cloud checkpoints, recover long summaries and bound Timeline reports."}}

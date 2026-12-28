@@ -13,4 +13,9 @@
           endpoint: ''
           enabled: true
           models: [gpt-6.3-astra, gpt-6.2-sol]
-          threshold: 100000
+          # Example gateway limits. Match these to your DSH provider profile.
+          contextWindows:
+            gpt-6.3-astra: 272000
+            gpt-6.2-sol: 256000
+          effectivePercent: 95
+          # Optional additional ceiling, e.g. threshold: 100000
