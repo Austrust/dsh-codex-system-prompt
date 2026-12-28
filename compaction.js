@@ -255,7 +255,10 @@ export function installCompaction(ctx, config, record) {
     const original=()=>transport(options,next)
     if (nested.has(options)) return original()
     if (options.purpose==='timeline-report') return timelineReport(options,original,send)
-    if (options.purpose==='compaction' && config.enabled && options.sessionId) return checkpoint(options,original,send)
+    if (options.purpose==='compaction' && config.enabled && options.sessionId) {
+      const defaultEffort=codexModels.includes(options.model)?'low':undefined
+      return checkpoint(options,original,send,config.onSummary,defaultEffort)
+    }
     return original()
   })
 }

@@ -8,15 +8,15 @@ This community plugin adapts locally imported Codex instructions to DeepSeek Har
 
 ## 安装
 
-v0.4.4 面向 **DSH 0.3.0-rc.2**，验证环境为 Node.js 24.22.3。请先核对版本，并确认 DSH 可以通过自己的提供商正常对话。插件无运行时 npm 依赖。已有同名开发版或 `codex-system-prompt` 插件时只启用一份。
+主分支 v0.4.5 修复了历史中含图片或文件时无法分段生成摘要的问题。需要此修复时请使用以下命令获取主分支。插件面向 **DSH 0.3.0-rc.2**，验证环境为 Node.js 24.22.3。请先核对版本，并确认 DSH 可以通过自己的提供商正常对话。插件无运行时 npm 依赖。已有同名开发版或 `codex-system-prompt` 插件时只启用一份。
 
 ```sh
-git clone --branch v0.4.4 --depth 1 https://github.com/Austrust/dsh-codex-system-prompt.git
+git clone --branch main --depth 1 https://github.com/Austrust/dsh-codex-system-prompt.git
 cd dsh-codex-system-prompt
 npm test
 ```
 
-也可下载发行页的源码 ZIP 并解压。按下方需要完成配置，在 DSH 的「插件 → 添加插件」中选择包含 `package.json` 的本地目录。安装后保留目录。使用 DSH Web 时，目录和环境变量都应位于运行 DSH 的主机上。
+也可下载[主分支源码 ZIP](https://github.com/Austrust/dsh-codex-system-prompt/archive/refs/heads/main.zip) 并解压。按下方需要完成配置，在 DSH 的「插件 → 添加插件」中选择包含 `package.json` 的本地目录。安装后保留目录。使用 DSH Web 时，目录和环境变量都应位于运行 DSH 的主机上。
 
 - **只要云端压缩**，直接跳到[配置 New API](#gateway)，无需登录订阅插件或导入提示词。
 - **只要提示词**，保持端点为空且不设置环境变量，按下一节导入模板。
@@ -82,7 +82,7 @@ export DSH_CODEX_RESPONSES_URL='https://gateway.example.org/v1/responses'
 
 ### 3. 确认是否生效
 
-选择 `newapi-codex` 下已配置的模型，发一条普通消息。查看 `$DSH_HOME/cache/dsh-codex-system-prompt/` 下的两份本地诊断，默认 `DSH_HOME` 为 `~/.dsh`。
+选择 `newapi-codex` 下已配置的模型，发一条普通消息。查看 `$DSH_HOME/cache/dsh-codex-system-prompt/` 下的本地诊断，默认 `DSH_HOME` 为 `~/.dsh`。
 
 | 要确认什么 | 看哪里 |
 | --- | --- |
@@ -91,6 +91,7 @@ export DSH_CODEX_RESPONSES_URL='https://gateway.example.org/v1/responses'
 | 上游是否返回检查点 | `last.saved` 或 `totals.saved`。短对话通常为 `false` 或 `0` |
 | 后续是否复用 | 在同一长会话继续提问，检查 `last.reused`、`last.original` 和 `last.sent` |
 | 网关是否拒绝压缩 | 检查 `last.fallback` 或 `totals.fallback`。确认上游协议支持后再试 |
+| 分段摘要是否完成 | 触发分段后查看 `summary.json` 的 `state`、`completed` 和 `remaining`。多会话共用，最终提交以 DSH 会话记录为准 |
 
 `totals` 跨会话累计，插件重载后从下一次符合条件的请求重新计数。`gateway.json` 只记录符合压缩条件并收到结束事件的主请求。`writeStatus: false` 可停止更新诊断。没有新记录时先检查时间、模型、提供商和 URL。切勿公开原始请求或整个缓存目录。
 

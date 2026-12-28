@@ -1,6 +1,6 @@
 {
   "name": "dsh-codex-system-prompt",
-  "version": "0.4.4",
+  "version": "0.4.5",
   "private": true,
   "description": "Per-model Codex prompts for DeepSeek Harness with optional New API Responses compaction and tool review routing.",
   "type": "module",

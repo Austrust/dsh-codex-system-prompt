@@ -107,7 +107,12 @@ export function apply(ctx, config) {
       throw new Error('Expected an exact Responses endpoint without credentials, query or fragment')
     }
     const totals = {requests:0, saved:0, reused:0, fallback:0}
-    installCompaction(ctx, {...cloud, endpoint:url.href, reviewModel:settings.reviewModel}, settings.writeStatus ? last => {
+    const onSummary=settings.writeStatus ? stats=>{
+      try {
+        atomicWrite(join(dir,'summary.json'), {version,updatedAt:new Date().toISOString(),...stats})
+      } catch { /* Diagnostics must never block a request. */ }
+    } : undefined
+    installCompaction(ctx, {...cloud, endpoint:url.href, reviewModel:settings.reviewModel,onSummary}, settings.writeStatus ? last => {
       totals.requests++
       for (const field of ['saved','reused','fallback']) if (last[field]) totals[field]++
       atomicWrite(join(dir,'gateway.json'), {version, updatedAt:new Date().toISOString(), totals, last})
