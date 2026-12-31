@@ -2,7 +2,7 @@
 
 **从 232 个输入项到 31 个，怎样确认云端压缩真的生效了？**
 
-Austrust · 2026-12-28 · [项目与安装说明](https://github.com/Austrust/dsh-codex-system-prompt/tree/v0.4.3) · [下载 PDF 和源码](https://github.com/Austrust/dsh-codex-system-prompt/releases/tag/v0.4.3)
+Austrust · 2026-12-28 · [项目与安装说明](../README.md) · [下载 v0.4.3 PDF 和源码](https://github.com/Austrust/dsh-codex-system-prompt/releases/tag/v0.4.3)
 
 在 DeepSeek Harness（DSH）里跑一次跨文件的编程任务，模型读几个文件、跑一轮测试、再看一遍错误日志，对话很快就会变长。我想弄清楚一件事：通过 New API 使用 GPT 时，能不能像 Codex Subscription 那样，把已经处理过的历史留给云端压缩，下一轮只补上新内容？
 
@@ -88,6 +88,6 @@ DSH 的时间线报告和对话摘要会分别调用模型。某次排查中，�
 
 - **真实线路。** DSH 0.3.0-rc.2 上的本地实现曾在一条 Astra 长会话中记录到 46 份云端压缩结果。调整预算后，另外一次观察确认旧检查点可复用，见文章开头。该观察没有专门触发新阈值下的首次压缩。
 - **离线回放。** 用模拟网关配合 DSH 原生解析器回放六份报告失败样本和一段包含 1,186 条消息的历史，后者拆成 12 段。这验证了错误处理和合并流程，未评估摘要是否保留了每个细节。Sol 只验证了配置与模拟请求。
-- **公开版。** 仓库保留可重现的合成测试，默认端点为空。实际网关由读者提供。插件不提供订阅账号、提速档位、额度管理、账号切换或 Persistent 模式。新版本 DSH 和其他网关需要单独确认兼容性。
+- **公开版。** 仓库保留可重现的合成测试，默认端点为空。实际网关由读者提供。v0.5.2 新增 [Astra 持续工作模式](../README.md#persistent)，与常规档位分开复用检查点。插件不提供订阅账号、提速档位、额度管理或账号切换。新版本 DSH 和其他网关需要单独确认兼容性。
 
 [查看源码与配置](https://github.com/Austrust/dsh-codex-system-prompt) · [提交脱敏问题](https://github.com/Austrust/dsh-codex-system-prompt/issues)

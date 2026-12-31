@@ -6,6 +6,8 @@
         mode: hybrid
         templateSource: auto
         writeStatus: true
+        # Offer Persistent as an optional effort for New API Astra main sessions.
+        persistent: true
         # Use official only if your gateway supports codex-auto-review.
         reviewModel: session
         cloudCompaction:

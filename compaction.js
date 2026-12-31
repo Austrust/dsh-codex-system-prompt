@@ -1,10 +1,11 @@
 import { guardedFetch } from './overload.js'
+import { astra, persistentBody } from './persistent.js'
 import { checkpoint, timelineReport } from './auxiliary.js'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { createHash } from 'node:crypto'
 
 const key = 'newapiCodexCompactionV1'
-const codexModels = ['gpt-6.3-astra', 'gpt-6.2-sol']
+const codexModels = [astra, 'gpt-6.2-sol']
 const maxSize = 2 * 1024 * 1024
 const digest = data => createHash('sha256').update(JSON.stringify(data)).digest('hex')
 const history = messages => digest(messages.map(({role, content}) => [role, content]))
@@ -33,7 +34,7 @@ function conversationDefaults(body, options) {
   const reasoning = {...body.reasoning}
   if (options.reasoningEffort !== 'off' || reasoning.effort) {
     if (!reasoning.effort || reasoning.effort === 'none') {
-      reasoning.effort = body.model === 'gpt-6.3-astra' && !options.reasoningEffort ? 'medium' : 'low'
+      reasoning.effort = body.model === astra && !options.reasoningEffort ? 'medium' : 'low'
     }
     reasoning.summary ??= 'auto'
     next.reasoning = reasoning
@@ -148,10 +149,12 @@ async function dispatch(fetcher, state, input, init) {
     }
     const main = !state.options.purpose && body.stream === true && Array.isArray(body.input)
     if (main && codexModels.includes(body.model)) body = conversationDefaults(body, state.options)
+    const clock = main && state.clock
+    const wire = clock ? persistentBody(body,clock) : body
     if (main || body.reasoning?.effort === 'none') {
       if (body.reasoning?.effort === 'none') body.reasoning.effort = 'low'
       headers.delete('content-length')
-      init = {...init, headers, body:JSON.stringify(body)}
+      init = {...init, headers, body:JSON.stringify(wire)}
     }
     const summary = state.options.purpose === 'compaction'
     if (!state.config.enabled || !state.options.sessionId || (state.options.purpose && !summary) || body.stream !== true || !Array.isArray(body.input) ||
@@ -161,7 +164,7 @@ async function dispatch(fetcher, state, input, init) {
     const reserve = state.options.maxTokens ?? 0
     const limit = thresholdFor(state.config, body.model, reserve)
     if (!limit) return base(input, init)
-    const scope = digest([url, auth, state.options.sessionId, body.model, body.instructions, body.tools])
+    const scope = digest([url, auth, state.options.sessionId, body.model, body.instructions, body.tools, ...(clock ? ['persistent'] : [])])
     const projected = project(state, body, scope)
     if (summary && projected === body.input) return base(input, init)
     headers.delete('content-length')
@@ -173,13 +176,15 @@ async function dispatch(fetcher, state, input, init) {
     } else {
       state.items = null
       state.meta = {scope, count:body.input.length, wire:digest(body.input)}
-      edited = {...original, body: JSON.stringify({...body, input:projected, context_management:[{type:'compaction',compact_threshold:limit}]})}
+      const sent = projected === body.input ? wire : clock ? persistentBody({...body,input:projected},clock) : {...body,input:projected}
+      edited = {...original, body: JSON.stringify({...sent, context_management:[{type:'compaction',compact_threshold:limit}]})}
+      state.request = {model:body.model, threshold:limit, reserve, outputCap:sent.max_output_tokens,
+        ...(clock ? {preset:'persistent',deadline:new Date(clock.deadline).toISOString()} : {}),
+        effort:sent.reasoning?.effort, verbosity:sent.text?.verbosity, parallel:sent.parallel_tool_calls,
+        cacheKey:!!sent.prompt_cache_key, original:body.input.length, sent:sent.input.length, reused:projected !== body.input}
+      state.fallbackCount = wire.input.length
     }
-    state.reused = projected !== body.input
-    if (main) state.request = {model:body.model, threshold:limit, reserve, outputCap:body.max_output_tokens,
-      effort:body.reasoning?.effort, verbosity:body.text?.verbosity, parallel:body.parallel_tool_calls,
-      cacheKey:!!body.prompt_cache_key, original:body.input.length, sent:projected.length, reused:state.reused}
-  } catch { return base(input, init) }
+  } catch (error) { if (state.clock) throw error; return base(input, init) }
   const response = await base(input, edited)
   // A rejected checkpoint or unsupported parameter may be retried once before any output.
   if ([400,422].includes(response.status)) {
@@ -187,7 +192,7 @@ async function dispatch(fetcher, state, input, init) {
     if (/compaction|context_management|encrypted_content|invalid_encrypted/i.test(reason)) {
       await response.body?.cancel().catch(() => {})
       state.meta = null
-      if (state.request) state.request = {...state.request, fallback:true, reused:false, sent:body.input.length}
+      if (state.request) state.request = {...state.request, fallback:true, reused:false, sent:state.fallbackCount}
       return base(input, original)
     }
   }
@@ -215,7 +220,7 @@ export function installCompaction(ctx, config, record) {
   }
   function transport(options,next) {
     return (async function* () {
-      const state = {options, config, active:true}
+      const state = {options, config, active:true, clock:config.persistent?.(options)}
       const blocks = []
       let iterator
       acquire()

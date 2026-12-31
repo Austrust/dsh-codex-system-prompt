@@ -1,14 +1,14 @@
 # DSH Codex System Prompt
 
-在 DeepSeek Harness（DSH）里通过 New API 使用 GPT，长对话可以复用上游返回的加密压缩结果。插件还可以按模型加载你自行导入的指令，保留 DSH 的工具、协作与运行环境说明。**两项功能可以分开用。**
+在 DeepSeek Harness（DSH）里通过 New API 使用 GPT，长对话可以复用上游返回的加密压缩结果。Astra 还可以选择 [Persistent 持续工作模式](#persistent)。按模型加载自有指令的功能可以单独使用，并保留 DSH 的工具、协作与运行环境说明。
 
-[下载 v0.4.4](https://github.com/Austrust/dsh-codex-system-prompt/releases/tag/v0.4.4) · [中文实战文章](docs/long-context.md) · [长对话指南 PDF（v0.4.3）](https://github.com/Austrust/dsh-codex-system-prompt/releases/download/v0.4.3/DSH-New-API-GPT-v0.4.3.pdf) · [配置示例](cordis.patch.yml)
+[下载主分支源码](https://github.com/Austrust/dsh-codex-system-prompt/archive/refs/heads/main.zip) · [中文实战文章](docs/long-context.md) · [长对话指南 PDF（v0.4.3）](https://github.com/Austrust/dsh-codex-system-prompt/releases/download/v0.4.3/DSH-New-API-GPT-v0.4.3.pdf) · [配置示例](cordis.patch.yml)
 
 This community plugin adapts locally imported Codex instructions to DeepSeek Harness. It can also reuse encrypted Responses compaction checkpoints and route DSH tool reviews through a compatible New API gateway. Bring your own provider and templates. No account, credential, model snapshot or gateway is bundled.
 
 ## 安装
 
-主分支 v0.4.5 修复了历史中含图片或文件时无法分段生成摘要的问题。需要此修复时请使用以下命令获取主分支。插件面向 **DSH 0.3.0-rc.2**，验证环境为 Node.js 24.22.3。请先核对版本，并确认 DSH 可以通过自己的提供商正常对话。插件无运行时 npm 依赖。已有同名开发版或 `codex-system-prompt` 插件时只启用一份。
+**v0.5.2** 声明兼容 DSH **0.3.0-rc.2、0.4.0-rc.1 和 0.4.0-rc.2**。测试使用 Node.js 24.22.3。请先核对版本，并确认 DSH 可以通过自己的提供商正常对话。插件无运行时 npm 依赖。已有同名开发版或 `codex-system-prompt` 插件时只启用一份。
 
 ```sh
 git clone --branch main --depth 1 https://github.com/Austrust/dsh-codex-system-prompt.git
@@ -18,7 +18,7 @@ npm test
 
 也可下载[主分支源码 ZIP](https://github.com/Austrust/dsh-codex-system-prompt/archive/refs/heads/main.zip) 并解压。按下方需要完成配置，在 DSH 的「插件 → 添加插件」中选择包含 `package.json` 的本地目录。安装后保留目录。使用 DSH Web 时，目录和环境变量都应位于运行 DSH 的主机上。
 
-- **只要云端压缩**，直接跳到[配置 New API](#gateway)，无需登录订阅插件或导入提示词。
+- **只要云端压缩或 Persistent**，直接跳到[配置 New API](#gateway)，无需登录订阅插件或导入提示词。
 - **只要提示词**，保持端点为空且不设置环境变量，按下一节导入模板。
 - **两者都用**，按顺序完成下面两节。没有模板时沿用 DSH 原来的提示词。没有端点时不会注册网关适配。
 
@@ -70,6 +70,7 @@ export DSH_CODEX_RESPONSES_URL='https://gateway.example.org/v1/responses'
 | 选项 | 默认值 | 作用 |
 | --- | --- | --- |
 | `providers` | `openai-codex`、`newapi-codex` | 匹配提示词的提供商 |
+| `persistent` | `true` | 为 New API Astra 提供可选档位，保留原默认档位 |
 | `mode` | `hybrid` | 保留 DSH 工具说明。`replace` 仅保留导入模板 |
 | `cloudCompaction.models` | `gpt-6.3-astra`、`gpt-6.2-sol` | 可替换成网关实际支持的模型 ID，仅影响 New API 适配 |
 | `cloudCompaction.contextWindows` | Astra 272000，Sol 256000 | 示例值，请改为实际网关窗口，单位为 token |
@@ -80,13 +81,25 @@ export DSH_CODEX_RESPONSES_URL='https://gateway.example.org/v1/responses'
 
 普通请求对示例中的两款模型默认使用简洁回答、自动推理摘要、加密推理回放和自动并行工具调用，省略温度。Astra 未选档时使用 `medium`，Sol 使用 `low`。保留 `high` 等明确选择和已有的工具限制。对其他自定义模型不会强加这套默认值。协议层的 `none` 会按网关兼容规则处理。审核失败不会自动放行。
 
-### 3. 确认是否生效
+<a id="persistent"></a>
 
-选择 `newapi-codex` 下已配置的模型，发一条普通消息。查看 `$DSH_HOME/cache/dsh-codex-system-prompt/` 下的本地诊断，默认 `DSH_HOME` 为 `~/.dsh`。
+### 3. 选用 Astra 持续工作模式
+
+在主会话依次选择 `newapi-codex` → `gpt-6.3-astra` → 推理档位 `Persistent`。切换回常规档位即可退出。持续推进和验证可能增加调用次数与费用。若要隐藏此选项，先把使用中的会话切回常规档位，再设 `persistent: false` 并重载插件。
+
+- **看不到选项时**，确认 `persistent: true`、已配置 Responses 端点、`providers` 包含 `newapi-codex`、`cloudCompaction.models` 包含 `gpt-6.3-astra`，且模型本身提供推理档位。无需在 pi-ai 配置中添加 `persistent`。
+- **网关要求**。请求使用 `reasoning.effort=disabled` 和 `reasoning.context=all_turns`。如果网关拒绝这些参数，切回常规档位。`cloudCompaction.enabled: false` 可单独关闭压缩，保留持续工作模式。
+- **时间与权限**。公开版使用[独立编写的任务指引](persistent.js)，每步附上 UTC 时间。初始参考时限为本轮开始后 24 小时，每过 12 小时在下一步刷新。任务可以提前结束，插件不会定时唤醒会话。取消、权限、审核和调用上限仍由 DSH 控制。
+- **生效范围**。只有匹配端点的主会话流式请求会附加指引。子代理、侧会话、标题、审核、摘要和时间线报告均不注入。普通与持续模式分别复用云端检查点，本地历史保持不变。
+
+### 4. 确认是否生效
+
+选择 `newapi-codex` 下已配置的模型。验证持续工作模式时，先选择 Astra 的 `Persistent` 档位，再发送一条消息。回复结束后，查看 `$DSH_HOME/cache/dsh-codex-system-prompt/` 下的本地诊断，核对 `updatedAt` 是否对应本次请求。默认 `DSH_HOME` 为 `~/.dsh`。
 
 | 要确认什么 | 看哪里 |
 | --- | --- |
 | 提示词是否注入 | `status.json` 中 `decision` 为 `injected`。未导入时 `dsh-fallback` 正常 |
+| 持续工作模式是否生效 | `status.json` 的 `newApi.persistent` 只表示适配已开启。启用压缩时，检查 `gateway.json` 的 `last.preset` 为 `persistent`、`last.effort` 为 `disabled`，`last.deadline` 为 UTC 时间。关闭压缩后该文件不再更新 |
 | 请求是否附带压缩参数 | `gateway.json` 中核对 `updatedAt`、`last.model` 和 `last.threshold`。短对话也能检查 |
 | 上游是否返回检查点 | `last.saved` 或 `totals.saved`。短对话通常为 `false` 或 `0` |
 | 后续是否复用 | 在同一长会话继续提问，检查 `last.reused`、`last.original` 和 `last.sent` |

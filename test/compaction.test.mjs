@@ -52,6 +52,32 @@ test('checkpoint projection preserves developer, rejects session, key and histor
   await run(o,{...b,reject:true});assert.deepEqual(seen.at(-1).input,b.input);assert.equal(seen.at(-1).context_management,undefined);assert.equal(seen.at(-1).reasoning.effort,'medium')
  replayState.response.newapiCodexCompactionV1.items[0].encrypted_content='changed';await run(o,b);assert.deepEqual(seen.at(-1).input,b.input)
 })
+test('Persistent checkpoints are isolated in both directions and refresh time after projection',async t=>{
+  const stats=[]
+  let time=0
+  const persistent=o=>o.reasoningEffort==='persistent'?{time,deadline:86400000}:undefined
+  const {seen,run}=setup(t,{...config,persistent},s=>stats.push(s))
+  const active={...opts,reasoningEffort:'persistent'}
+  const b={...body,input:[...body.input,{role:'assistant',content:'OK'},{role:'user',content:'next'}]}
+  for (const [from,to] of [[active,opts],[opts,active]]) {
+    const replayState=await run(from)
+    const messages=[...opts.messages,{role:'assistant',content:[block],source:{replayState}},{role:'user',content:'next'}]
+    time=3600000
+    await run({...to,messages},b)
+    assert.equal(stats.at(-1).reused,false)
+    assert.ok(!seen.at(-1).input.some(i=>i.type==='compaction'))
+    await run({...from,messages},b)
+    const sent=seen.at(-1).input
+    assert.equal(stats.at(-1).reused,true)
+    assert.equal(stats.at(-1).sent,sent.length)
+    assert.ok(sent.some(i=>i.type==='compaction'))
+    if (from===active) {
+      assert.equal(stats.at(-1).preset,'persistent')
+      assert.equal(stats.at(-1).effort,'disabled')
+      assert.match(sent.at(-1).content[0].text,/01:00:00 UTC/)
+    }
+  }
+})
 test('DSH summaries reuse only their own verified prefix and never request or save a nested checkpoint',async t=>{
  const {seen,run}=setup(t)
  const last={role:'user',content:'summarize this range'}

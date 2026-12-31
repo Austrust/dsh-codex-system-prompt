@@ -1,4 +1,5 @@
 import { installCompaction, thresholdFor } from './compaction.js'
+import { astra, installPersistent } from './persistent.js'
 import { mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { atomicWrite, catalogFiles, differences, dshHome, hash, readCatalog, readSnapshot, signature, snapshot } from './catalog.js'
@@ -9,7 +10,7 @@ export const inject = ['systemPrompt', 'tools', 'llm']
 const version = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version
 export const DEFAULTS = {
   providers: ['openai-codex', 'newapi-codex'], mode: 'hybrid', templateSource: 'auto', templateFile: '',
-  model: 'gpt-6.2-sol', dropSections: [], writeStatus: true,
+  model: 'gpt-6.2-sol', dropSections: [], writeStatus: true, persistent: true,
 }
 export const HYBRID_DROP_DEFAULT = ['harness:identity', 'deployment:persona-prefix', 'deployment:persona-suffix']
 export const CODEX_SECTION = 'codex:instructions'
@@ -101,10 +102,15 @@ export function apply(ctx, config) {
   const cloud = settings.cloudCompaction
   const thresholds = Object.fromEntries(Object.keys(cloud?.contextWindows ?? {}).map(id => [id, thresholdFor(cloud,id,0)]))
   const endpoint = settings.cloudCompaction?.endpoint || process.env.DSH_CODEX_RESPONSES_URL?.trim()
+  let persistent
   if (endpoint) {
     const url = new URL(endpoint)
     if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash || !url.pathname.endsWith('/responses')) {
       throw new Error('Expected an exact Responses endpoint without credentials, query or fragment')
+    }
+    if (settings.persistent && settings.providers.includes('newapi-codex') &&
+        (cloud?.models == null || cloud.models.includes(astra))) {
+      persistent = installPersistent(ctx)
     }
     const totals = {requests:0, saved:0, reused:0, fallback:0}
     const onSummary=settings.writeStatus ? stats=>{
@@ -112,7 +118,7 @@ export function apply(ctx, config) {
         atomicWrite(join(dir,'summary.json'), {version,updatedAt:new Date().toISOString(),...stats})
       } catch { /* Diagnostics must never block a request. */ }
     } : undefined
-    installCompaction(ctx, {...cloud, endpoint:url.href, reviewModel:settings.reviewModel,onSummary}, settings.writeStatus ? last => {
+    installCompaction(ctx, {...cloud, persistent, endpoint:url.href, reviewModel:settings.reviewModel,onSummary}, settings.writeStatus ? last => {
       totals.requests++
       for (const field of ['saved','reused','fallback']) if (last[field]) totals[field]++
       atomicWrite(join(dir,'gateway.json'), {version, updatedAt:new Date().toISOString(), totals, last})
@@ -154,7 +160,7 @@ export function apply(ctx, config) {
     if (!settings.writeStatus) return
     try {
       const status = { source: templates?.source, revision: templates?.revision, mode: settings.mode,
-        providers: settings.providers, newApi: { version, reviewModel: endpoint && settings.reviewModel === 'official' ? 'codex-auto-review' : 'session', cloud: !!endpoint && !!cloud?.enabled, threshold: cloud?.threshold, thresholds }, models: Object.keys(templates?.raw ?? {}), pending, ...details }
+        providers: settings.providers, newApi: { version, persistent: !!persistent, reviewModel: endpoint && settings.reviewModel === 'official' ? 'codex-auto-review' : 'session', cloud: !!endpoint && !!cloud?.enabled, threshold: cloud?.threshold, thresholds }, models: Object.keys(templates?.raw ?? {}), pending, ...details }
       const key = JSON.stringify(status)
       if (key === lastStatus) return
       mkdirSync(dir, { recursive: true, mode: 0o700 })

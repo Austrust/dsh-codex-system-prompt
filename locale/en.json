@@ -1,1 +1,1 @@
-{"meta": {"title": "Codex system prompts", "description": "Load your own model-specific instructions. Optionally reuse New API cloud checkpoints, recover long summaries and bound Timeline reports."}}
+{"meta": {"title": "Codex system prompts", "description": "Load your own model instructions. New API options include cloud checkpoints, long summary recovery, shorter Timeline reports and Persistent mode for Astra."}}
